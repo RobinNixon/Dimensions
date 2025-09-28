@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Interactive 4D Tesseract Explorer with Multi-Axis Orthogonality Collapse</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #111;
+            color: #fff;
+            font-family: 'Inter', sans-serif;
+        }
+        canvas {
+            display: block;
+        }
+        #info {
+            position: absolute;
+            top: 10px;
+            width: 100%;
+            text-align: center;
+            z-index: 100;
+            display: block;
+            padding: 10px;
+            background-color: rgba(0,0,0,0.5);
+            border-radius: 8px;
+            max-width: 600px;
+            left: 50%;
+            transform: translateX(-50%);
+            box-sizing: border-box; /* Include padding in width */
+        }
+        p {
+            margin: 5px 0;
+            font-size: 0.9em;
+        }
+        #collapseInfo {
+            font-size: 0.8em;
+            color: #ccc;
+            margin-top: 10px;
+        }
+        #collapseInfo div {
+            margin-bottom: 3px;
+        }
+    </style>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap" rel="stylesheet">
+</head>
+<body>
+    <div id="info">
+        <h2>4D Tesseract Explorer</h2>
+        <p><strong>Left-Click + Drag:</strong> Rotate in 3D (YZ/XZ planes).</p>
+        <p><strong>Right-Click + Drag:</strong> Rotate into the 4th dimension (XW/YW planes).</p>
+        <p><strong>Mouse Wheel:</strong> Zoom in and out.</p>
+        <p><strong>Left/Right Arrows:</strong> Adjust XW-axis orthogonality (collapse/expand W into X).</p>
+        <p><strong>Up/Down Arrows:</strong> Adjust YW-axis orthogonality (collapse/expand W into Y).</p>
+        <p><strong>A/Z Keys:</strong> Adjust ZW-axis orthogonality (collapse/expand W into Z).</p>
+        <div id="collapseInfo">
+            <div id="collapseInfoXW">XW Orthogonality: 90.00°</div>
+            <div id="collapseInfoYW">YW Orthogonality: 90.00°</div>
+            <div id="collapseInfoZW">ZW Orthogonality: 90.00°</div>
+        </div>
+    </div>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script>
+        // --- Basic Scene Setup ---
+        let scene, camera, renderer;
+        // --- Tesseract Data ---
+        let points4D = [];
+        let edges = [];
+        let faces = [];
+        // --- Tesseract Meshes ---
+        let wireframe, faceMeshes;
+        // --- Rotation Angles ---
+        let angleXY = 0, angleXZ = 0, angleXW = 0;
+        let angleYZ = 0, angleYW = 0, angleZW = 0;
+        // --- Mouse Interaction ---
+        let isMouseDown = false;
+        let isRightMouseDown = false;
+        let previousMousePosition = { x: 0, y: 0 };
+        // --- Orthogonality Collapse ---
+        let collapseAngleXW = Math.PI / 2; // Initial state: orthogonal (90 degrees)
+        let collapseAngleYW = Math.PI / 2; // Initial state: orthogonal (90 degrees)
+        let collapseAngleZW = Math.PI / 2; // Initial state: orthogonal (90 degrees)
+        const collapseSpeed = 0.01; // How fast the collapse happens
+        let collapseInfoXWElement, collapseInfoYWElement, collapseInfoZWElement;
+
+        function init() {
+            // --- Scene, Camera, and Renderer ---
+            scene = new THREE.Scene();
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            document.body.appendChild(renderer.domElement);
+            camera.position.z = 4;
+
+            collapseInfoXWElement = document.getElementById('collapseInfoXW');
+            collapseInfoYWElement = document.getElementById('collapseInfoYW');
+            collapseInfoZWElement = document.getElementById('collapseInfoZW');
+
+            // --- Tesseract Vertex Generation ---
+            for (let i = 0; i < 16; i++) {
+                let x = i & 1 ? 1 : -1;
+                let y = i & 2 ? 1 : -1;
+                let z = i & 4 ? 1 : -1;
+                let w = i & 8 ? 1 : -1;
+                points4D.push({x, y, z, w});
+            }
+
+            // --- Tesseract Edge Generation ---
+            for (let i = 0; i < 16; i++) {
+                for (let j = i + 1; j < 16; j++) {
+                    let p1 = points4D[i];
+                    let p2 = points4D[j];
+                    let diff = Math.abs(p1.x - p2.x)/2 + Math.abs(p1.y - p2.y)/2 + Math.abs(p1.z - p2.z)/2 + Math.abs(p1.w - p2.w)/2;
+                    if (diff === 1) {
+                        edges.push([i, j]);
+                    }
+                }
+            }
+            
+            // --- Tesseract Face Generation (24 square faces) ---
+            const faceIndices = [
+                // xy faces (w-planes)
+                [0, 1, 3, 2], [4, 5, 7, 6], [8, 9, 11, 10], [12, 13, 15, 14],
+                [0, 1, 5, 4], [2, 3, 7, 6], [8, 9, 13, 12], [10, 11, 15, 14],
+                [0, 2, 6, 4], [1, 3, 7, 5], [8, 10, 14, 12], [9, 11, 15, 13],
+                // xw faces (y/z planes - adjusted for original structure)
+                [0, 8, 9, 1], [2, 10, 11, 3], [4, 12, 13, 5], [6, 14, 15, 7],
+                // yw faces (x/z planes - adjusted for original structure)
+                [0, 4, 5, 1], [2, 6, 7, 3], [8, 12, 13, 9], [10, 14, 15, 11],
+                // zw faces (x/y planes - adjusted for original structure)
+                [0, 8, 12, 4], [1, 9, 13, 5], [2, 10, 14, 6], [3, 11, 15, 7]
+            ];
+            faces = faceIndices;
+
+            // --- Create Three.js Geometries ---
+            // Wireframe
+            const wireframeGeometry = new THREE.BufferGeometry();
+            wireframe = new THREE.LineSegments(wireframeGeometry, new THREE.LineBasicMaterial({ color: 0xffffff, linewidth: 2 }));
+            scene.add(wireframe);
+
+            // Faces
+            faceMeshes = new THREE.Group();
+            faces.forEach(() => {
+                const faceGeometry = new THREE.BufferGeometry();
+                const faceMaterial = new THREE.MeshBasicMaterial({
+                    color: new THREE.Color(Math.random(), Math.random(), Math.random()),
+                    side: THREE.DoubleSide,
+                    transparent: true,
+                    opacity: 0.2,
+                    depthWrite: false
+                });
+                const faceMesh = new THREE.Mesh(faceGeometry, faceMaterial);
+                faceMeshes.add(faceMesh);
+            });
+            scene.add(faceMeshes);
+
+            // --- Event Listeners ---
+            window.addEventListener('resize', onWindowResize, false);
+            renderer.domElement.addEventListener('mousedown', onMouseDown, false);
+            renderer.domElement.addEventListener('mousemove', onMouseMove, false);
+            renderer.domElement.addEventListener('mouseup', onMouseUp, false);
+            renderer.domElement.addEventListener('wheel', onMouseWheel, false);
+            window.addEventListener('keydown', onKeyDown, false);
+            renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
+
+            updateCollapseInfo(); // Initial update of the info display
+        }
+
+        // --- 4D Rotation and 3D Projection ---
+
+        // NEW: Function to apply non-orthogonal shear transformations
+        // This function simulates the W axis collapsing into X, Y, or Z axes independently.
+        function applyCollapse(point4D) {
+            let p = { ...point4D };
+            const original_w = point4D.w;
+
+            // Collapse W into X
+            p.x = p.x + original_w * Math.cos(collapseAngleXW);
+            p.w = original_w * Math.sin(collapseAngleXW);
+
+            // Collapse the (possibly modified) W into Y
+            const current_w_after_x_collapse = p.w; // Use the result of the previous collapse for consistency
+            p.y = p.y + current_w_after_x_collapse * Math.cos(collapseAngleYW);
+            p.w = current_w_after_x_collapse * Math.sin(collapseAngleYW);
+
+            // Collapse the (possibly modified) W into Z
+            const current_w_after_y_collapse = p.w; // Use the result of the previous collapse for consistency
+            p.z = p.z + current_w_after_y_collapse * Math.cos(collapseAngleZW);
+            p.w = current_w_after_y_collapse * Math.sin(collapseAngleZW);
+            
+            return p;
+        }
+
+        function rotate4D(point, angleXY, angleXZ, angleXW, angleYZ, angleYW, angleZW) {
+            let p = { ...point };
+            let temp;
+
+            // XY rotation
+            let sin = Math.sin(angleXY);
+            let cos = Math.cos(angleXY);
+            temp = cos * p.x + sin * p.y;
+            p.y = -sin * p.x + cos * p.y;
+            p.x = temp;
+
+            // XZ rotation
+            sin = Math.sin(angleXZ);
+            cos = Math.cos(angleXZ);
+            temp = cos * p.x + sin * p.z;
+            p.z = -sin * p.x + cos * p.z;
+            p.x = temp;
+
+            // YZ rotation
+            sin = Math.sin(angleYZ);
+            cos = Math.cos(angleYZ);
+            temp = cos * p.y + sin * p.z;
+            p.z = -sin * p.y + cos * p.z;
+            p.y = temp;
+
+            // XW rotation
+            sin = Math.sin(angleXW);
+            cos = Math.cos(angleXW);
+            temp = cos * p.x - sin * p.w;
+            p.w = sin * p.x + cos * p.w;
+            p.x = temp;
+
+            // YW rotation
+            sin = Math.sin(angleYW);
+            cos = Math.cos(angleYW);
+            temp = cos * p.y - sin * p.w;
+            p.w = sin * p.y + cos * p.w;
+            p.y = temp;
+            
+            // ZW rotation
+            sin = Math.sin(angleZW);
+            cos = Math.cos(angleZW);
+            temp = cos * p.z - sin * p.w;
+            p.w = sin * p.z + cos * p.w;
+            p.z = temp;
+
+            return p;
+        }
+
+        function projectTo3D(point) {
+            const distance = 2;
+            const w_divisor = (distance - point.w);
+            let w_projection_factor;
+
+            if (w_divisor < 0.001) {
+                w_projection_factor = 1000; 
+            } else {
+                w_projection_factor = 1 / w_divisor;
+            }
+            
+            return new THREE.Vector3(point.x * w_projection_factor, point.y * w_projection_factor, point.z * w_projection_factor);
+        }
+
+        // --- Update and Animate ---
+        function updateTesseract() {
+            const projectedPoints = points4D.map(p4d => {
+                const collapsed = applyCollapse(p4d); // Apply all collapse transformations first
+                const rotated = rotate4D(collapsed, angleXY, angleXZ, angleXW, angleYZ, angleYW, angleZW);
+                return projectTo3D(rotated);
+            });
+
+            // Update wireframe
+            const wireframePositions = [];
+            edges.forEach(edge => {
+                const p1 = projectedPoints[edge[0]];
+                const p2 = projectedPoints[edge[1]];
+                wireframePositions.push(p1.x, p1.y, p1.z);
+                wireframePositions.push(p2.x, p2.y, p2.z);
+            });
+            wireframe.geometry.setAttribute('position', new THREE.Float32BufferAttribute(wireframePositions, 3));
+            wireframe.geometry.attributes.position.needsUpdate = true;
+            
+            // Update faces
+            faceMeshes.children.forEach((mesh, i) => {
+                const faceIndices = faces[i];
+                const p1 = projectedPoints[faceIndices[0]];
+                const p2 = projectedPoints[faceIndices[1]];
+                const p3 = projectedPoints[faceIndices[2]];
+                const p4 = projectedPoints[faceIndices[3]];
+
+                const faceVertices = new Float32Array([
+                    p1.x, p1.y, p1.z,
+                    p2.x, p2.y, p2.z,
+                    p3.x, p3.y, p3.z,
+
+                    p1.x, p1.y, p1.z,
+                    p3.x, p3.y, p3.z,
+                    p4.x, p4.y, p4.z,
+                ]);
+
+                mesh.geometry.setAttribute('position', new THREE.BufferAttribute(faceVertices, 3));
+                mesh.geometry.attributes.position.needsUpdate = true;
+                mesh.geometry.computeVertexNormals();
+            });
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            updateTesseract();
+            renderer.render(scene, camera);
+        }
+
+        // --- Event Handlers ---
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function onMouseDown(event) {
+            isMouseDown = true;
+            if (event.button === 2) {
+                isRightMouseDown = true;
+            }
+            previousMousePosition.x = event.clientX;
+            previousMousePosition.y = event.clientY;
+        }
+
+        function onMouseMove(event) {
+            if (!isMouseDown) return;
+
+            const deltaX = event.clientX - previousMousePosition.x;
+            const deltaY = event.clientY - previousMousePosition.y;
+
+            if (isRightMouseDown) {
+                angleXW -= deltaX * 0.01;
+                angleYW -= deltaY * 0.01;
+            } else {
+                angleYZ -= deltaY * 0.01;
+                angleXZ += deltaX * 0.01;
+            }
+
+            previousMousePosition.x = event.clientX;
+            previousMousePosition.y = event.clientY;
+        }
+
+        function onMouseUp() {
+            isMouseDown = false;
+            isRightMouseDown = false;
+        }
+        
+        function onMouseWheel(event) {
+            camera.position.z += event.deltaY * 0.01;
+        }
+
+        function onKeyDown(event) {
+            switch (event.key) {
+                case 'ArrowLeft':
+                    collapseAngleXW = Math.max(0, collapseAngleXW - collapseSpeed);
+                    break;
+                case 'ArrowRight':
+                    collapseAngleXW = Math.min(Math.PI / 2, collapseAngleXW + collapseSpeed);
+                    break;
+                case 'ArrowUp':
+                    collapseAngleYW = Math.max(0, collapseAngleYW - collapseSpeed);
+                    break;
+                case 'ArrowDown':
+                    collapseAngleYW = Math.min(Math.PI / 2, collapseAngleYW + collapseSpeed);
+                    break;
+                case 'a':
+                case 'A':
+                    collapseAngleZW = Math.max(0, collapseAngleZW - collapseSpeed);
+                    break;
+                case 'z':
+                case 'Z':
+                    collapseAngleZW = Math.min(Math.PI / 2, collapseAngleZW + collapseSpeed);
+                    break;
+            }
+            updateCollapseInfo();
+        }
+
+        function updateCollapseInfo() {
+            collapseInfoXWElement.textContent = `XW Orthogonality: ${(collapseAngleXW * 180 / Math.PI).toFixed(2)}°`;
+            collapseInfoYWElement.textContent = `YW Orthogonality: ${(collapseAngleYW * 180 / Math.PI).toFixed(2)}°`;
+            collapseInfoZWElement.textContent = `ZW Orthogonality: ${(collapseAngleZW * 180 / Math.PI).toFixed(2)}°`;
+        }
+
+        // --- Start ---
+        init();
+        animate();
+    </script>
+</body>
+</html>

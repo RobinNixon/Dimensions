@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Interactive Volumetric Color Cube</title>
+    <style>
+        body   { margin           : 0;
+                 background-color : #000;
+                 color            : #fff;
+                 font-family      : sans-serif; }
+        canvas { display          : block; }
+        #ui-panel {
+            position         : absolute;
+            top              : 15px;
+            left             : 15px;
+            background-color : rgba(0, 0, 0, 0.5);
+            padding          : 15px;
+            border-radius    : 10px;
+            width            : 320px;
+        }
+        .control-row {
+            margin-bottom : 12px;
+            display       : flex;
+            align-items   : center;
+        }
+        .control-row label {
+            width      : 120px;
+            margin-right : 10px;
+        }
+        .control-row input {
+            width : 160px;
+        }
+        .control-row span {
+            width: 40px;
+            text-align: right;
+            font-size: 0.9em;
+        }
+    </style>
+</head>
+<body>
+    <div id="ui-panel">
+        <div class="control-row">
+            <label for="particleSlider">Particles</label>
+            <input type="range" id="particleSlider" min="10000" max="1000000" step="10000" value="50000">
+            <span id="particleCount">50k</span>
+        </div>
+        <div class="control-row">
+            <label for="sizeSlider">Dot Size</label>
+            <input type="range" id="sizeSlider" min="0.001" max="0.1" step="0.001" value="0.02">
+            <span id="sizeValue">0.020</span>
+        </div>
+        <div class="control-row">
+            <label for="opacitySlider">Opacity</label>
+            <input type="range" id="opacitySlider" min="0.05" max="1.0" step="0.01" value="0.95">
+            <span id="opacityValue">0.95</span>
+        </div>
+        <div class="control-row">
+            <label for="softnessSlider">Dot Softness</label>
+            <input type="range" id="softnessSlider" min="0.0" max="1.0" step="0.01" value="0.5">
+            <span id="softnessValue">0.50</span>
+        </div>
+        <div class="control-row">
+            <label for="randomSlider">Randomness</label>
+            <input type="range" id="randomSlider" min="0.0" max="1.0" step="0.01" value="1.0">
+            <span id="randomValue">1.00</span>
+        </div>
+         <div class="control-row">
+            <label for="fogSlider">Fog Density</label>
+            <input type="range" id="fogSlider" min="0" max="0.5" step="0.01" value="0.1">
+            <span id="fogValue">0.10</span>
+        </div>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/TrackballControls.js"></script>
+
+    <script>
+        // --- Basic Setup ---
+        const scene        = new THREE.Scene();
+        const camera       = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer     = new THREE.WebGLRenderer();
+        document.body.appendChild(renderer.domElement);
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        
+        const controls = new THREE.TrackballControls(camera, renderer.domElement);
+        camera.position.z = 3.5;
+
+        // --- UI Elements & Config ---
+        const ui = {
+            particleSlider : document.getElementById('particleSlider'),
+            particleCount  : document.getElementById('particleCount'),
+            sizeSlider     : document.getElementById('sizeSlider'),
+            sizeValue      : document.getElementById('sizeValue'),
+            opacitySlider  : document.getElementById('opacitySlider'),
+            opacityValue   : document.getElementById('opacityValue'),
+            softnessSlider : document.getElementById('softnessSlider'),
+            softnessValue  : document.getElementById('softnessValue'),
+            randomSlider   : document.getElementById('randomSlider'),
+            randomValue    : document.getElementById('randomValue'),
+            fogSlider      : document.getElementById('fogSlider'),
+            fogValue       : document.getElementById('fogValue'),
+        };
+
+        const params = {
+            numParticles : parseInt(ui.particleSlider.value),
+            cubeSize     : 2.0,
+            randomness   : parseFloat(ui.randomSlider.value)
+        };
+        
+        // --- Particle System ---
+        let geometry, material, particleSystem;
+
+        // Add Fog
+        scene.fog = new THREE.FogExp2(0x000000, parseFloat(ui.fogSlider.value));
+
+        // Generate Texture for Dots
+        function generateSoftCircleTexture(softness) {
+            const size    = 64;
+            const canvas  = document.createElement('canvas');
+            canvas.width  = canvas.height = size;
+            const ctx     = canvas.getContext('2d');
+            const center  = size / 2;
+            const radius  = size / 2;
+            
+            const gradient = ctx.createRadialGradient(center, center, 0, center, center, radius);
+            gradient.addColorStop(0, 'rgba(255,255,255,1)');
+            // Softness at 0 is a hard edge, softness at 1 is a smooth gradient
+            const edgeStop = Math.max(0, 1.0 - softness);
+            gradient.addColorStop(edgeStop, 'rgba(255,255,255,1)');
+            gradient.addColorStop(1, 'rgba(255,255,255,0)');
+            
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, size, size);
+            
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        // Create the initial particle system
+        function initParticleSystem() {
+            geometry = new THREE.BufferGeometry();
+            
+            material = new THREE.PointsMaterial({
+                size         : parseFloat(ui.sizeSlider.value),
+                vertexColors : true,
+                blending     : THREE.NormalBlending,
+                transparent  : true,
+                opacity      : parseFloat(ui.opacitySlider.value),
+                map          : generateSoftCircleTexture(parseFloat(ui.softnessSlider.value)),
+                alphaTest    : 0.1
+            });
+            
+            particleSystem = new THREE.Points(geometry, material);
+            scene.add(particleSystem);
+            updateParticles();
+        }
+
+        // Update particle positions and colors
+        function updateParticles() {
+            if (particleSystem.geometry) {
+                particleSystem.geometry.dispose(); // Clean up old geometry
+            }
+            
+            params.numParticles = parseInt(ui.particleSlider.value);
+            params.randomness = parseFloat(ui.randomSlider.value);
+            
+            const positions = [];
+            const colors    = [];
+            const color     = new THREE.Color();
+            const cubeSize  = params.cubeSize;
+
+            const particlesPerAxis = Math.ceil(Math.cbrt(params.numParticles));
+            const step = cubeSize / particlesPerAxis;
+            let count = 0;
+
+            for (let i = 0; i < particlesPerAxis && count < params.numParticles; i++) {
+                for (let j = 0; j < particlesPerAxis && count < params.numParticles; j++) {
+                    for (let k = 0; k < particlesPerAxis && count < params.numParticles; k++) {
+                        // Grid position
+                        const gridX = -cubeSize / 2 + i * step;
+                        const gridY = -cubeSize / 2 + j * step;
+                        const gridZ = -cubeSize / 2 + k * step;
+                        
+                        // Random offset
+                        const randX = (Math.random() - 0.5) * step;
+                        const randY = (Math.random() - 0.5) * step;
+                        const randZ = (Math.random() - 0.5) * step;
+                        
+                        // Final position is an interpolation between grid and random
+                        const x = gridX * (1 - params.randomness) + ( (Math.random() - 0.5) * cubeSize ) * params.randomness;
+                        const y = gridY * (1 - params.randomness) + ( (Math.random() - 0.5) * cubeSize ) * params.randomness;
+                        const z = gridZ * (1 - params.randomness) + ( (Math.random() - 0.5) * cubeSize ) * params.randomness;
+
+                        positions.push(x, y, z);
+
+                        const r = (x / cubeSize) + 0.5;
+                        const g = (y / cubeSize) + 0.5;
+                        const b = (z / cubeSize) + 0.5;
+                        color.setRGB(r, g, b);
+                        colors.push(color.r, color.g, color.b);
+                        count++;
+                    }
+                }
+            }
+            
+            geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+            geometry.setAttribute('color',    new THREE.Float32BufferAttribute(colors, 3));
+            geometry.computeBoundingSphere();
+        }
+
+        // --- Event Listeners ---
+        // Sliders that require re-generating the whole particle system (on change, not input)
+        ui.particleSlider.addEventListener('change', updateParticles);
+        ui.randomSlider.addEventListener('change', updateParticles);
+
+        // Sliders that update material properties in real-time
+        ui.sizeSlider.addEventListener('input', () => { 
+            material.size = parseFloat(ui.sizeSlider.value);
+            ui.sizeValue.textContent = parseFloat(ui.sizeSlider.value).toFixed(3);
+        });
+        ui.opacitySlider.addEventListener('input', () => { 
+            material.opacity = parseFloat(ui.opacitySlider.value);
+            ui.opacityValue.textContent = parseFloat(ui.opacitySlider.value).toFixed(2);
+        });
+        ui.softnessSlider.addEventListener('input', () => {
+            const softness = parseFloat(ui.softnessSlider.value);
+            material.map.dispose(); // dispose old texture
+            material.map = generateSoftCircleTexture(softness);
+            ui.softnessValue.textContent = softness.toFixed(2);
+        });
+        ui.fogSlider.addEventListener('input', () => {
+            const density = parseFloat(ui.fogSlider.value);
+            scene.fog.density = density;
+            ui.fogValue.textContent = density.toFixed(2);
+        });
+
+        // Update labels
+        ui.particleSlider.addEventListener('input', () => {
+            ui.particleCount.textContent = `${parseInt(ui.particleSlider.value) / 1000}k`;
+        });
+        ui.randomSlider.addEventListener('input', () => {
+             ui.randomValue.textContent = parseFloat(ui.randomSlider.value).toFixed(2);
+        });
+        
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            controls.handleResize();
+        }, false);
+
+        // --- Animation Loop ---
+        function animate() {
+            requestAnimationFrame(animate);
+            controls.update();
+            renderer.render(scene, camera);
+        }
+
+        initParticleSystem();
+        animate();
+    </script>
+</body>
+</html>

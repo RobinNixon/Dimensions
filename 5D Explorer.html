@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Interactive 5D Penteract Explorer</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #0a0a0a;
+            color: #e0e0e0;
+            font-family: 'Inter', sans-serif;
+        }
+        canvas {
+            display: block;
+        }
+        #info {
+            position: absolute;
+            top: 10px;
+            width: 100%;
+            text-align: center;
+            z-index: 100;
+            display: block;
+            padding: 15px;
+            background-color: rgba(0,0,0,0.6);
+            border-radius: 12px;
+            max-width: 650px;
+            left: 50%;
+            transform: translateX(-50%);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+        p {
+            margin: 6px 0;
+            font-size: 0.95em;
+        }
+        strong {
+            color: #4dd0e1;
+        }
+    </style>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap" rel="stylesheet">
+</head>
+<body>
+    <div id="info">
+        <h2>5D Penteract Explorer</h2>
+        <p><strong>Left-Click + Drag:</strong> Rotate in 3D (XY/XZ planes).</p>
+        <p><strong>Right-Click + Drag:</strong> Rotate into the 4th dimension (XW/YW planes).</p>
+        <p><strong>Arrow Keys:</strong> Rotate into the 5th dimension (ZV/WV planes).</p>
+        <p><strong>Mouse Wheel:</strong> Zoom in and out.</p>
+    </div>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script>
+        // --- Basic Scene Setup ---
+        let scene, camera, renderer;
+        // --- Penteract Data ---
+        const DIMENSIONS = 5;
+        let points5D = [];
+        let edges = [];
+        let faces = [];
+        // --- Penteract Meshes ---
+        let wireframe, faceMeshes;
+        // --- Rotation Angles for 10 planes of 5D rotation ---
+        let angles = {
+            xy: 0, xz: 0, xw: 0, xv: 0,
+            yz: 0, yw: 0, yv: 0,
+            zw: 0, zv: 0,
+            wv: 0
+        };
+        // --- Mouse & Keyboard Interaction ---
+        let isMouseDown = false;
+        let isRightMouseDown = false;
+        let previousMousePosition = { x: 0, y: 0 };
+        let keysPressed = {};
+
+        function init() {
+            // --- Scene, Camera, and Renderer ---
+            scene = new THREE.Scene();
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            document.body.appendChild(renderer.domElement);
+            camera.position.z = 5;
+
+            // --- Penteract Vertex Generation (Generalized for N dimensions) ---
+            const numVertices = Math.pow(2, DIMENSIONS);
+            for (let i = 0; i < numVertices; i++) {
+                let point = [];
+                for (let j = 0; j < DIMENSIONS; j++) {
+                    point.push((i >> j) & 1 ? 1 : -1);
+                }
+                points5D.push(point);
+            }
+
+            // --- Penteract Edge Generation ---
+            for (let i = 0; i < numVertices; i++) {
+                for (let j = i + 1; j < numVertices; j++) {
+                    let diff = 0;
+                    for (let k = 0; k < DIMENSIONS; k++) {
+                        diff += Math.abs(points5D[i][k] - points5D[j][k]);
+                    }
+                    if (diff === 2) { // Hamming distance of 1 (since coords are -1 or 1)
+                        edges.push([i, j]);
+                    }
+                }
+            }
+            
+            // --- Penteract Face Generation (Programmatic) ---
+            const generatedFaces = new Set();
+            for (let i = 0; i < numVertices; i++) {
+                for (let d1 = 0; d1 < DIMENSIONS; d1++) {
+                    for (let d2 = d1 + 1; d2 < DIMENSIONS; d2++) {
+                        const p1_idx = i;
+                        const p2_idx = findVertex(points5D, p1_idx, d1);
+                        const p3_idx = findVertex(points5D, p1_idx, d2);
+                        const p4_idx = findVertex(points5D, p2_idx, d2);
+                        
+                        if (p2_idx !== -1 && p3_idx !== -1 && p4_idx !== -1) {
+                            const face = [p1_idx, p2_idx, p4_idx, p3_idx].sort((a,b) => a-b);
+                            const faceKey = face.join('-');
+                            if (!generatedFaces.has(faceKey)) {
+                                faces.push(face);
+                                generatedFaces.add(faceKey);
+                            }
+                        }
+                    }
+                }
+            }
+            
+            // Helper to find a neighboring vertex along a dimension
+            function findVertex(points, startIdx, dim) {
+                const targetPoint = [...points[startIdx]];
+                targetPoint[dim] *= -1;
+                return points.findIndex(p => p.every((coord, i) => coord === targetPoint[i]));
+            }
+
+            // --- Create Three.js Geometries ---
+            wireframe = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xffffff, linewidth: 1.5 }));
+            scene.add(wireframe);
+
+            faceMeshes = new THREE.Group();
+            faces.forEach(() => {
+                const faceMaterial = new THREE.MeshBasicMaterial({
+                    color: new THREE.Color(0.5 + Math.random() * 0.5, 0.5 + Math.random() * 0.5, 0.5 + Math.random() * 0.5),
+                    side: THREE.DoubleSide,
+                    transparent: true,
+                    opacity: 0.15,
+                    depthWrite: false
+                });
+                faceMeshes.add(new THREE.Mesh(new THREE.BufferGeometry(), faceMaterial));
+            });
+            scene.add(faceMeshes);
+
+            // --- Event Listeners ---
+            window.addEventListener('resize', onWindowResize, false);
+            document.addEventListener('keydown', onKeyDown, false);
+            document.addEventListener('keyup', onKeyUp, false);
+            renderer.domElement.addEventListener('mousedown', onMouseDown, false);
+            renderer.domElement.addEventListener('mousemove', onMouseMove, false);
+            renderer.domElement.addEventListener('mouseup', onMouseUp, false);
+            renderer.domElement.addEventListener('wheel', onMouseWheel, false);
+            renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
+        }
+
+        // --- 5D Rotation and Projection ---
+        function rotate5D(point) {
+            let p = [...point]; // Work with a copy
+            // Rotation function for a given plane
+            const rotatePlane = (d1, d2, angle) => {
+                const sin = Math.sin(angle);
+                const cos = Math.cos(angle);
+                const val1 = p[d1];
+                const val2 = p[d2];
+                p[d1] = cos * val1 - sin * val2;
+                p[d2] = sin * val1 + cos * val2;
+            };
+
+            // Apply all 10 rotations
+            rotatePlane(0, 1, angles.xy); rotatePlane(0, 2, angles.xz);
+            rotatePlane(0, 3, angles.xw); rotatePlane(0, 4, angles.xv);
+            rotatePlane(1, 2, angles.yz); rotatePlane(1, 3, angles.yw);
+            rotatePlane(1, 4, angles.yv); rotatePlane(2, 3, angles.zw);
+            rotatePlane(2, 4, angles.zv); rotatePlane(3, 4, angles.wv);
+            
+            return p;
+        }
+
+        function projectTo3D(point5D) {
+            // Project from 5D to 4D
+            const dist_v = 2;
+            const v_persp = 1 / (dist_v - point5D[4]); // Perspective from 5th dimension
+            const point4D = [
+                point5D[0] * v_persp,
+                point5D[1] * v_persp,
+                point5D[2] * v_persp,
+                point5D[3] * v_persp,
+            ];
+
+            // Project from 4D to 3D
+            const dist_w = 2;
+            const w_persp = 1 / (dist_w - point4D[3]); // Perspective from 4th dimension
+            return new THREE.Vector3(
+                point4D[0] * w_persp,
+                point4D[1] * w_persp,
+                point4D[2] * w_persp
+            );
+        }
+
+        // --- Update and Animate ---
+        function updatePenteract() {
+            // Update angles from keyboard input
+            const rotationSpeed = 0.02;
+            if (keysPressed['ArrowUp']) angles.wv += rotationSpeed;
+            if (keysPressed['ArrowDown']) angles.wv -= rotationSpeed;
+            if (keysPressed['ArrowLeft']) angles.zv += rotationSpeed;
+            if (keysPressed['ArrowRight']) angles.zv -= rotationSpeed;
+
+            const projectedPoints = points5D.map(p => {
+                const rotated = rotate5D(p);
+                return projectTo3D(rotated);
+            });
+
+            // Update wireframe
+            const wireframePositions = [];
+            edges.forEach(edge => {
+                wireframePositions.push(...projectedPoints[edge[0]].toArray(), ...projectedPoints[edge[1]].toArray());
+            });
+            wireframe.geometry.setAttribute('position', new THREE.Float32BufferAttribute(wireframePositions, 3));
+            wireframe.geometry.attributes.position.needsUpdate = true;
+            
+            // Update faces
+            faceMeshes.children.forEach((mesh, i) => {
+                const [p1_idx, p2_idx, p3_idx, p4_idx] = faces[i];
+                const p1 = projectedPoints[p1_idx], p2 = projectedPoints[p2_idx], 
+                      p3 = projectedPoints[p3_idx], p4 = projectedPoints[p4_idx];
+                
+                const faceVertices = new Float32Array([...p1.toArray(), ...p2.toArray(), ...p3.toArray(), ...p1.toArray(), ...p3.toArray(), ...p4.toArray()]);
+                mesh.geometry.setAttribute('position', new THREE.BufferAttribute(faceVertices, 3));
+                mesh.geometry.attributes.position.needsUpdate = true;
+                mesh.geometry.computeVertexNormals();
+            });
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            updatePenteract();
+            renderer.render(scene, camera);
+        }
+
+        // --- Event Handlers ---
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function onKeyDown(event) { keysPressed[event.key] = true; }
+        function onKeyUp(event) { keysPressed[event.key] = false; }
+
+        function onMouseDown(event) {
+            isMouseDown = true;
+            isRightMouseDown = (event.button === 2);
+            previousMousePosition = { x: event.clientX, y: event.clientY };
+        }
+
+        function onMouseMove(event) {
+            if (!isMouseDown) return;
+            const deltaX = event.clientX - previousMousePosition.x;
+            const deltaY = event.clientY - previousMousePosition.y;
+
+            if (isRightMouseDown) { // 4D rotation
+                angles.xw -= deltaX * 0.01;
+                angles.yw -= deltaY * 0.01;
+            } else { // 3D rotation
+                angles.yz += deltaY * 0.01;
+                angles.xz -= deltaX * 0.01;
+            }
+            previousMousePosition = { x: event.clientX, y: event.clientY };
+        }
+
+        function onMouseUp() { isMouseDown = false; }
+        function onMouseWheel(event) { camera.position.z += event.deltaY * 0.01; }
+
+        // --- Start ---
+        init();
+        animate();
+    </script>
+</body>
+</html>
